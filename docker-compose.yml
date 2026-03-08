@@ -1,0 +1,99 @@
+version: '3.8'
+
+services:
+  tech_spec_db:
+    build: ./tech_spec_db
+    container_name: tech_spec_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-tech_spec_db}
+      POSTGRES_USER: ${POSTGRES_USER:-tech_spec_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - tech_spec_postgres_data:/var/lib/postgresql/data
+    networks:
+      - tech_spec_network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-tech_spec_user} -d ${POSTGRES_DB:-tech_spec_db}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  tech_spec_be:
+    build: ./tech_spec_be
+    container_name: tech_spec_be
+    restart: unless-stopped
+    environment:
+      DB_HOST: tech_spec_db
+      DB_PORT: 5432
+      DB_NAME: ${POSTGRES_DB:-tech_spec_db}
+      DB_USER: ${POSTGRES_USER:-tech_spec_user}
+      DB_PASSWORD: ${POSTGRES_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET}
+      LDAP_WRAPPER_URL: http://tech_spec_ldap_wrapper:8001
+      WRITE_RATE_LIMIT: ${WRITE_RATE_LIMIT:-20/minute}
+      READ_RATE_LIMIT: ${READ_RATE_LIMIT:-100/minute}
+      AUTH_RATE_LIMIT: ${AUTH_RATE_LIMIT:-5/minute}
+    depends_on:
+      tech_spec_db:
+        condition: service_healthy
+    networks:
+      - tech_spec_network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  tech_spec_ldap_wrapper:
+    image: healthcheck-ldap-wrapper:latest
+    container_name: tech_spec_ldap_wrapper
+    restart: unless-stopped
+    environment:
+      LDAP_SERVER: ${LDAP_SERVER}
+      LDAP_PORT: ${LDAP_PORT:-389}
+      LDAP_USE_SSL: ${LDAP_USE_SSL:-false}
+      LDAP_BASE_DN: ${LDAP_BASE_DN}
+      LDAP_BIND_DN: ${LDAP_BIND_DN}
+      LDAP_BIND_PASSWORD: ${LDAP_BIND_PASSWORD}
+      LDAP_USER_SEARCH_BASE: ${LDAP_USER_SEARCH_BASE}
+      LDAP_GROUP_SEARCH_BASE: ${LDAP_GROUP_SEARCH_BASE}
+      JWT_SECRET: ${JWT_SECRET}
+      JWT_EXPIRATION_HOURS: ${JWT_EXPIRATION_HOURS:-24}
+      AUTH_RATE_LIMIT: ${AUTH_RATE_LIMIT:-5/minute}
+      GENERAL_RATE_LIMIT: ${GENERAL_RATE_LIMIT:-100/minute}
+    networks:
+      - tech_spec_network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8001/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  tech_spec_fe:
+    build: ./tech_spec_fe
+    container_name: tech_spec_fe
+    restart: unless-stopped
+    environment:
+      REACT_APP_BACKEND_URL: http://tech_spec_be:8000
+      REACT_APP_LDAP_URL: http://tech_spec_ldap_wrapper:8001
+    ports:
+      - "3000:80"
+    depends_on:
+      - tech_spec_be
+      - tech_spec_ldap_wrapper
+    networks:
+      - tech_spec_network
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost/ > /dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+networks:
+  tech_spec_network:
+    driver: bridge
+
+volumes:
+  tech_spec_postgres_data:
+    driver: local
